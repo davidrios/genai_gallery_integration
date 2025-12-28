@@ -14,7 +14,8 @@ license = {text = "Apache Software License 2.0"}
 requires-python = ">=3.10"
 classifiers = []
 dependencies = [
-
+    "requests",
+    "pillow",
 ]
 
 
