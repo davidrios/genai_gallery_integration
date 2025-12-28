@@ -62,8 +62,23 @@ class SaveToGenAI:
             response = requests.post(url, files=files_to_send, data=data)
             response.raise_for_status()
             
+            uploaded_images = response.json()
+            preview_results = []
+            
+            for img_data in uploaded_images:
+                # img_data is schemas.Image -> {id, path, created_at, ...}
+                base_addr = server_address.rstrip('/')
+                # image path is relative to images dir, served at /images/
+                image_url = f"{base_addr}/images/{img_data['path']}"
+                
+                preview_results.append({
+                    "filename": image_url,
+                    "subfolder": "",
+                    "type": "url"
+                })
+            
             print(f"GenAI Gallery: Uploaded {len(images)} images to {url}")
-            return ()
+            return {"ui": {"genai_previews": preview_results}}
             
         except Exception as e:
             print(f"GenAI Gallery Error: {e}")
