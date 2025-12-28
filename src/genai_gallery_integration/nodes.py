@@ -84,12 +84,67 @@ class SaveToGenAI:
             print(f"GenAI Gallery Error: {e}")
             return ()
 
+
+class LoadFromGenAI:
+    """
+    Loads an image from the GenAI Gallery backend.
+    """
+    def __init__(self):
+        pass
+
+    @classmethod
+    def INPUT_TYPES(s):
+        return {
+            "required": {
+                "server_address": ("STRING", {"default": "http://localhost:8000", "multiline": False}),
+                "search_query": ("STRING", {"default": "", "multiline": False}),
+            },
+            "optional": {
+                "selected_image": ("STRING", {"default": "", "multiline": False}), # Hidden/Widget driven
+            }
+        }
+
+    RETURN_TYPES = ("IMAGE", )
+    FUNCTION = "load_image"
+    CATEGORY = "GenAI Gallery"
+
+    def load_image(self, server_address, search_query, selected_image=""):
+        if not selected_image:
+            print("GenAI Gallery: No image selected.")
+            return (np.zeros((1, 1, 3), dtype=np.float32)[None,], )
+
+        import torch
+        
+        base_addr = server_address.rstrip('/')
+        if selected_image.startswith("http"):
+             url = selected_image
+        else:
+             url = f"{base_addr}/images/{selected_image}"
+
+        try:
+            print(f"GenAI Gallery: Loading {url}")
+            response = requests.get(url)
+            response.raise_for_status()
+            
+            img = Image.open(io.BytesIO(response.content))
+            img = img.convert("RGB")
+            i = np.array(img).astype(np.float32) / 255.0
+            image_tensor = torch.from_numpy(i)[None,]
+            
+            return (image_tensor, )
+
+        except Exception as e:
+            print(f"GenAI Gallery Load Error: {e}")
+            return (np.zeros((1, 1, 3), dtype=np.float32)[None,], )
+
 # A dictionary that contains all nodes you want to export with their names
 NODE_CLASS_MAPPINGS = {
-    "SaveToGenAI": SaveToGenAI
+    "SaveToGenAI": SaveToGenAI,
+    "LoadFromGenAI": LoadFromGenAI
 }
 
 # A dictionary that contains the friendly/humanly readable titles for the nodes
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "SaveToGenAI": "Save to GenAI Gallery"
+    "SaveToGenAI": "Save to GenAI Gallery",
+    "LoadFromGenAI": "Load from GenAI Gallery"
 }

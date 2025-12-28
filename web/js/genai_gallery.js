@@ -120,5 +120,211 @@ app.registerExtension({
                 }
             };
         }
+
+        if (nodeData.name === "LoadFromGenAI") {
+            const onNodeCreated = nodeType.prototype.onNodeCreated;
+            nodeType.prototype.onNodeCreated = function () {
+                if (onNodeCreated) onNodeCreated.apply(this, arguments);
+
+                const node = this;
+                const getWidget = (name) => node.widgets.find(w => w.name === name);
+
+                // State
+                this.currentPage = 1;
+                this.totalPages = 1;
+
+                // Helper to perform search
+                const performSearch = (page) => {
+                    const serverAddrWidget = getWidget("server_address");
+                    const queryWidget = getWidget("search_query");
+                    const pageWidget = getWidget("page_info");
+
+                    if (!serverAddrWidget) return;
+
+                    const serverAddr = serverAddrWidget.value;
+                    const query = queryWidget ? queryWidget.value : "";
+                    const baseAddr = serverAddr.replace(/\/$/, "");
+
+                    // Fixed limit 12 per request
+                    const limit = 12;
+                    const apiUrl = `${baseAddr}/api/search?q=${encodeURIComponent(query)}&page=${page}&limit=${limit}&sort=desc`;
+
+                    if (pageWidget) pageWidget.value = `Loading...`;
+
+                    fetch(apiUrl)
+                        .then(res => res.json())
+                        .then(data => {
+                            // data: { items: [], total: N, page: P, size: S, pages: T }
+                            if (data && data.items) {
+                                node.currentPage = data.page;
+                                node.totalPages = data.pages;
+
+                                if (pageWidget) pageWidget.value = `Page ${node.currentPage} / ${node.totalPages}`;
+
+                                updateGalleryWidget(node, data.items, baseAddr);
+                            }
+                        })
+                        .catch(err => {
+                            console.error("GenAI Gallery Search Error:", err);
+                            if (pageWidget) pageWidget.value = "Error";
+                        });
+                };
+
+                // Add Widgets
+                // 1. Search Button
+                this.addWidget("button", "Search", null, () => {
+                    this.currentPage = 1;
+                    performSearch(1);
+                });
+
+                // 2. Page Info (Label)
+                this.addWidget("text", "page_info", "Ready", () => { }, { serialized: false }); // Read-only-ish
+
+                // 3. Prev Button
+                this.addWidget("button", "Prev Page", null, () => {
+                    if (this.currentPage > 1) {
+                        performSearch(this.currentPage - 1);
+                    }
+                });
+
+                // 4. Next Button
+                this.addWidget("button", "Next Page", null, () => {
+                    if (this.currentPage < this.totalPages) {
+                        performSearch(this.currentPage + 1);
+                    }
+                });
+            };
+
+            function updateGalleryWidget(node, imagesData, baseAddr) {
+                const loadImage = (path) => new Promise((resolve) => {
+                    const url = `${baseAddr}/images/${path}`;
+                    const img = new Image();
+                    img.onload = () => resolve({ img, path });
+                    img.onerror = () => resolve(null);
+                    img.src = url;
+                });
+
+                Promise.all(imagesData.map(d => loadImage(d.path))).then(loaded => {
+                    const validItems = loaded.filter(x => x !== null);
+
+                    let galleryWidget = node.widgets.find(w => w.name === "results_gallery");
+
+                    if (!galleryWidget) {
+                        galleryWidget = {
+                            name: "results_gallery",
+                            type: "genai_selector",
+                            value: { items: validItems, selected: null },
+                            options: { serialized: false },
+
+                            draw: function (ctx, node, widgetWidth, y, widgetHeight) {
+                                // Store Y for hit testing
+                                this.last_y = y;
+
+                                if (!this.value || !this.value.items || this.value.items.length === 0) return;
+
+                                const items = this.value.items;
+                                const cols = 3;
+                                const gap = 5;
+                                const width = widgetWidth - 20;
+                                const cellFormat = (width - ((cols - 1) * gap)) / cols;
+
+                                items.forEach((item, index) => {
+                                    const col = index % cols;
+                                    const row = Math.floor(index / cols);
+
+                                    const drawX = 10 + (col * (cellFormat + gap));
+                                    const drawY = y + (row * (cellFormat + gap));
+
+                                    // Highlight selected
+                                    if (this.value.selected === item.path) {
+                                        ctx.lineWidth = 3;
+                                        ctx.strokeStyle = "#4CAF50";
+                                        ctx.strokeRect(drawX - 2, drawY - 2, cellFormat + 4, cellFormat + 4);
+                                    }
+
+                                    const img = item.img;
+                                    if (img) {
+                                        const ratio = img.naturalWidth / img.naturalHeight;
+                                        let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+                                        if (ratio > 1) {
+                                            sw = sh;
+                                            sx = (img.naturalWidth - sw) / 2;
+                                        } else {
+                                            sh = sw;
+                                            sy = (img.naturalHeight - sh) / 2;
+                                        }
+                                        ctx.drawImage(img, sx, sy, sw, sh, drawX, drawY, cellFormat, cellFormat);
+                                    }
+                                });
+
+                                // Store height for hit testing
+                                const rows = Math.ceil(items.length / cols);
+                                this.last_h = rows * (cellFormat + gap);
+                            },
+
+                            computeSize: function (width) {
+                                if (!this.value || !this.value.items) return [width, 0];
+                                const items = this.value.items;
+                                const cols = 3;
+                                const gap = 5;
+                                const cellFormat = (width - 20 - ((cols - 1) * gap)) / cols;
+                                const rows = Math.ceil(items.length / cols);
+                                return [width, rows * (cellFormat + gap)];
+                            }
+                        };
+                        node.widgets.push(galleryWidget);
+                    } else {
+                        galleryWidget.value.items = validItems;
+                        // Preserve selection if it exists in new page? 
+                        // Usually pagination clears view, but if selected item is not on this page, keeping it selected is fine data-wise,
+                        // but visually it won't show. 
+                        // We don't clear selected_image value on node, but we might clear visual highlight.
+                        // galleryWidget.value.selected = null; 
+                    }
+
+                    node.setSize(node.computeSize());
+                    node.setDirtyCanvas(true, true);
+                });
+            }
+
+            const onMouseDown = nodeType.prototype.onMouseDown;
+            nodeType.prototype.onMouseDown = function (event, pos, graphCanvas) {
+                const widget = this.widgets?.find(w => w.name === "results_gallery");
+                if (widget && widget.value && widget.value.items && widget.last_y) {
+                    const x = pos[0];
+                    const y = pos[1];
+
+                    if (y >= widget.last_y && y <= widget.last_y + widget.last_h) {
+                        const cols = 3;
+                        const gap = 5;
+                        const width = this.size[0] - 20;
+                        const cellFormat = (width - ((cols - 1) * gap)) / cols;
+
+                        const relX = x - 10;
+                        const relY = y - widget.last_y;
+
+                        const col = Math.floor(relX / (cellFormat + gap));
+                        const row = Math.floor(relY / (cellFormat + gap));
+
+                        if (col >= 0 && col < cols && row >= 0) {
+                            const index = row * cols + col;
+                            if (index < widget.value.items.length) {
+                                const selectedItem = widget.value.items[index];
+                                widget.value.selected = selectedItem.path;
+
+                                const targetWidget = this.widgets.find(w => w.name === "selected_image");
+                                if (targetWidget) {
+                                    targetWidget.value = selectedItem.path;
+                                }
+
+                                this.setDirtyCanvas(true, true);
+                                return true;
+                            }
+                        }
+                    }
+                }
+                if (onMouseDown) return onMouseDown.apply(this, arguments);
+            }
+        }
     }
 });
