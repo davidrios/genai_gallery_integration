@@ -133,7 +133,20 @@ app.registerExtension({
                 this.currentPage = 1;
                 this.totalPages = 1;
 
-                // Helper to perform search
+                // Sync Function
+                const updateSelection = (path) => {
+                    const targetWidget = node.widgets.find(w => w.name === "selected_image");
+                    if (targetWidget) targetWidget.value = path;
+
+                    const gallery = node.widgets.find(w => w.name === "results_gallery");
+                    if (gallery && gallery.value) gallery.value.selected = path;
+
+                    const combo = node.widgets.find(w => w.name === "Select Image");
+                    if (combo && combo.value !== path) combo.value = path;
+
+                    app.graph.setDirtyCanvas(true, true);
+                };
+
                 const performSearch = (page) => {
                     const serverAddrWidget = getWidget("server_address");
                     const queryWidget = getWidget("search_query");
@@ -145,57 +158,60 @@ app.registerExtension({
                     const query = queryWidget ? queryWidget.value : "";
                     const baseAddr = serverAddr.replace(/\/$/, "");
 
-                    // Fixed limit 12 per request
                     const limit = 12;
                     const apiUrl = `${baseAddr}/api/search?q=${encodeURIComponent(query)}&page=${page}&limit=${limit}&sort=desc`;
 
                     if (pageWidget) pageWidget.value = `Loading...`;
+                    app.graph.setDirtyCanvas(true, true);
 
                     fetch(apiUrl)
                         .then(res => res.json())
                         .then(data => {
-                            // data: { items: [], total: N, page: P, size: S, pages: T }
                             if (data && data.items) {
                                 node.currentPage = data.page;
                                 node.totalPages = data.pages;
-
                                 if (pageWidget) pageWidget.value = `Page ${node.currentPage} / ${node.totalPages}`;
-
                                 updateGalleryWidget(node, data.items, baseAddr);
                             }
                         })
                         .catch(err => {
                             console.error("GenAI Gallery Search Error:", err);
                             if (pageWidget) pageWidget.value = "Error";
+                            app.graph.setDirtyCanvas(true, true);
                         });
                 };
 
-                // Add Widgets
-                // 1. Search Button
                 this.addWidget("button", "Search", null, () => {
                     this.currentPage = 1;
                     performSearch(1);
                 });
 
-                // 2. Page Info (Label)
-                this.addWidget("text", "page_info", "Ready", () => { }, { serialized: false }); // Read-only-ish
+                this.addWidget("text", "page_info", "Ready", () => { }, { serialized: false });
 
-                // 3. Prev Button
                 this.addWidget("button", "Prev Page", null, () => {
-                    if (this.currentPage > 1) {
-                        performSearch(this.currentPage - 1);
-                    }
+                    if (this.currentPage > 1) performSearch(this.currentPage - 1);
                 });
 
-                // 4. Next Button
                 this.addWidget("button", "Next Page", null, () => {
-                    if (this.currentPage < this.totalPages) {
-                        performSearch(this.currentPage + 1);
-                    }
+                    if (this.currentPage < this.totalPages) performSearch(this.currentPage + 1);
                 });
+
+                // FALLBACK: Combo Widget for V2
+                this.addWidget("combo", "Select Image", "", (value) => {
+                    updateSelection(value);
+                }, { values: [] });
             };
 
             function updateGalleryWidget(node, imagesData, baseAddr) {
+                // Update Combo values
+                const combo = node.widgets.find(w => w.name === "Select Image");
+                if (combo) {
+                    combo.options.values = imagesData.map(d => d.path);
+                    if (combo.value && !combo.options.values.includes(combo.value)) {
+                        combo.value = "";
+                    }
+                }
+
                 const loadImage = (path) => new Promise((resolve) => {
                     const url = `${baseAddr}/images/${path}`;
                     const img = new Image();
@@ -217,9 +233,7 @@ app.registerExtension({
                             options: { serialized: false },
 
                             draw: function (ctx, node, widgetWidth, y, widgetHeight) {
-                                // Store Y for hit testing
                                 this.last_y = y;
-
                                 if (!this.value || !this.value.items || this.value.items.length === 0) return;
 
                                 const items = this.value.items;
@@ -235,7 +249,6 @@ app.registerExtension({
                                     const drawX = 10 + (col * (cellFormat + gap));
                                     const drawY = y + (row * (cellFormat + gap));
 
-                                    // Highlight selected
                                     if (this.value.selected === item.path) {
                                         ctx.lineWidth = 3;
                                         ctx.strokeStyle = "#4CAF50";
@@ -246,18 +259,12 @@ app.registerExtension({
                                     if (img) {
                                         const ratio = img.naturalWidth / img.naturalHeight;
                                         let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
-                                        if (ratio > 1) {
-                                            sw = sh;
-                                            sx = (img.naturalWidth - sw) / 2;
-                                        } else {
-                                            sh = sw;
-                                            sy = (img.naturalHeight - sh) / 2;
-                                        }
+                                        if (ratio > 1) { sw = sh; sx = (img.naturalWidth - sw) / 2; }
+                                        else { sh = sw; sy = (img.naturalHeight - sh) / 2; }
                                         ctx.drawImage(img, sx, sy, sw, sh, drawX, drawY, cellFormat, cellFormat);
                                     }
                                 });
 
-                                // Store height for hit testing
                                 const rows = Math.ceil(items.length / cols);
                                 this.last_h = rows * (cellFormat + gap);
                             },
@@ -275,15 +282,15 @@ app.registerExtension({
                         node.widgets.push(galleryWidget);
                     } else {
                         galleryWidget.value.items = validItems;
-                        // Preserve selection if it exists in new page? 
-                        // Usually pagination clears view, but if selected item is not on this page, keeping it selected is fine data-wise,
-                        // but visually it won't show. 
-                        // We don't clear selected_image value on node, but we might clear visual highlight.
-                        // galleryWidget.value.selected = null; 
+                    }
+
+                    // Sync Combo selection to gallery if needed
+                    if (combo && combo.value) {
+                        galleryWidget.value.selected = combo.value;
                     }
 
                     node.setSize(node.computeSize());
-                    node.setDirtyCanvas(true, true);
+                    app.graph.setDirtyCanvas(true, true);
                 });
             }
 
@@ -310,14 +317,17 @@ app.registerExtension({
                             const index = row * cols + col;
                             if (index < widget.value.items.length) {
                                 const selectedItem = widget.value.items[index];
+
+                                // Update Logic
                                 widget.value.selected = selectedItem.path;
 
                                 const targetWidget = this.widgets.find(w => w.name === "selected_image");
-                                if (targetWidget) {
-                                    targetWidget.value = selectedItem.path;
-                                }
+                                if (targetWidget) targetWidget.value = selectedItem.path;
 
-                                this.setDirtyCanvas(true, true);
+                                const combo = this.widgets.find(w => w.name === "Select Image");
+                                if (combo) combo.value = selectedItem.path;
+
+                                app.graph.setDirtyCanvas(true, true); // Force V2 Update
                                 return true;
                             }
                         }
