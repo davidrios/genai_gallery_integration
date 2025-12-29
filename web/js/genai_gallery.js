@@ -89,20 +89,6 @@ app.registerExtension({
                                         ctx.strokeRect(drawX, drawY, cellFormat, cellFormat);
                                     });
                                 },
-
-                                // COMPUTE SIZE: Calculate total height based on rows
-                                computeSize: function (width) {
-                                    if (!this.value || this.value.length === 0) return [width, 0];
-
-                                    const cols = 2;
-                                    const gap = 10;
-                                    const cellFormat = (width - 20 - (gap * (cols - 1))) / cols;
-
-                                    const rows = Math.ceil(this.value.length / cols);
-                                    const totalHeight = rows * (cellFormat + gap);
-
-                                    return [width, totalHeight];
-                                }
                             };
 
                             if (!this.widgets) this.widgets = [];
@@ -112,9 +98,6 @@ app.registerExtension({
                             galleryWidget.value = validImages;
                         }
 
-                        // 5. Trigger resize and redraw
-                        // We must call computeSize on the node to recalc the new height
-                        this.setSize(this.computeSize());
                         this.setDirtyCanvas(true, true);
                     });
                 }
@@ -268,16 +251,6 @@ app.registerExtension({
                                 const rows = Math.ceil(items.length / cols);
                                 this.last_h = rows * (cellFormat + gap);
                             },
-
-                            computeSize: function (width) {
-                                if (!this.value || !this.value.items) return [width, 0];
-                                const items = this.value.items;
-                                const cols = 3;
-                                const gap = 5;
-                                const cellFormat = (width - 20 - ((cols - 1) * gap)) / cols;
-                                const rows = Math.ceil(items.length / cols);
-                                return [width, rows * (cellFormat + gap)];
-                            }
                         };
                         node.widgets.push(galleryWidget);
                     } else {
@@ -289,7 +262,6 @@ app.registerExtension({
                         galleryWidget.value.selected = combo.value;
                     }
 
-                    node.setSize(node.computeSize());
                     app.graph.setDirtyCanvas(true, true);
                 });
             }
