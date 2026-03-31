@@ -2,7 +2,8 @@ import requests
 import io
 import numpy as np
 from PIL import Image
-from inspect import cleandoc
+from .server import load_servers, get_server
+
 
 class SaveToGenAI:
     """
@@ -13,10 +14,12 @@ class SaveToGenAI:
 
     @classmethod
     def INPUT_TYPES(s):
+        servers = load_servers()
+        names = [srv["name"] for srv in servers] or ["(no servers configured)"]
         return {
             "required": {
                 "images": ("IMAGE", ),
-                "server_address": ("STRING", {"default": "http://localhost:8000", "multiline": False}),
+                "server": (names, ),
                 "filename_prefix": ("STRING", {"default": "comfyui", "multiline": False}),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
@@ -28,15 +31,17 @@ class SaveToGenAI:
     FUNCTION = "save_images"
     CATEGORY = "GenAI Gallery"
 
-    def save_images(self, images, server_address, filename_prefix, prompt=None, extra_pnginfo=None):
+    def save_images(self, images, server, filename_prefix, prompt=None, extra_pnginfo=None):
         import json
         from PIL.PngImagePlugin import PngInfo
 
-        url = f"{server_address.rstrip('/')}/api/upload"
+        srv = get_server(server)
+        url = f"{srv['host'].rstrip('/')}/api/upload"
+        headers = {"Authorization": f"Bearer {srv['api_key']}"} if srv.get("api_key") else {}
+
         files_to_send = []
-        
+
         try:
-            # Prepare metadata
             metadata = PngInfo()
             if prompt is not None:
                 metadata.add_text("prompt", json.dumps(prompt))
@@ -44,45 +49,36 @@ class SaveToGenAI:
                 for x in extra_pnginfo:
                     metadata.add_text(x, json.dumps(extra_pnginfo[x]))
 
-            # multiple images in batch
             for idx, image in enumerate(images):
-                # image is a tensor [H, W, C]
                 i = 255. * image.cpu().numpy()
                 img = Image.fromarray(np.clip(i, 0, 255).astype(np.uint8))
-                
-                # Save to buffer
+
                 buf = io.BytesIO()
                 img.save(buf, format='PNG', pnginfo=metadata)
                 buf.seek(0)
-                
-                # Tuple for requests: (filename, fileobj, content_type)
+
                 files_to_send.append(('files', (f'image_{idx}.png', buf, 'image/png')))
-            
+
             data = {'filename_prefix': filename_prefix}
-            response = requests.post(url, files=files_to_send, data=data)
+            response = requests.post(url, files=files_to_send, data=data, headers=headers)
             response.raise_for_status()
-            
+
             uploaded_images = response.json()
             preview_results = []
-            
+
             for img_data in uploaded_images:
-                # img_data is schemas.Image -> {id, path, created_at, ...}
-                base_addr = server_address.rstrip('/')
-                # image path is relative to images dir, served at /images/
-                image_url = f"{base_addr}/images/{img_data['path']}"
-                
+                image_url = f"{srv['host'].rstrip('/')}/images/{img_data['path']}"
                 preview_results.append({
                     "filename": image_url,
                     "subfolder": "",
                     "type": "url"
                 })
-            
+
             print(f"GenAI Gallery: Uploaded {len(images)} images to {url}")
             return {"ui": {"genai_previews": preview_results}}
-            
+
         except Exception as e:
-            print(f"GenAI Gallery Error: {e}")
-            return ()
+            raise Exception(f"GenAI Gallery Error: {e}")
 
 
 class LoadFromGenAI:
@@ -94,13 +90,15 @@ class LoadFromGenAI:
 
     @classmethod
     def INPUT_TYPES(s):
+        servers = load_servers()
+        names = [srv["name"] for srv in servers] or ["(no servers configured)"]
         return {
             "required": {
-                "server_address": ("STRING", {"default": "http://localhost:8000", "multiline": False}),
+                "server": (names, ),
                 "search_query": ("STRING", {"default": "", "multiline": False}),
             },
             "optional": {
-                "selected_image": ("STRING", {"default": "", "multiline": False}), # Hidden/Widget driven
+                "selected_image": ("STRING", {"default": "", "multiline": False}),
             }
         }
 
@@ -108,43 +106,40 @@ class LoadFromGenAI:
     FUNCTION = "load_image"
     CATEGORY = "GenAI Gallery"
 
-    def load_image(self, server_address, search_query, selected_image=""):
-        if not selected_image:
-            print("GenAI Gallery: No image selected.")
-            return (np.zeros((1, 1, 3), dtype=np.float32)[None,], )
-
+    def load_image(self, server, search_query, selected_image=""):
         import torch
-        
-        base_addr = server_address.rstrip('/')
-        if selected_image.startswith("http"):
-             url = selected_image
-        else:
-             url = f"{base_addr}/images/{selected_image}"
+
+        if not selected_image:
+            raise Exception("GenAI Gallery: No image selected.")
+
+        srv = get_server(server)
+        headers = {"Authorization": f"Bearer {srv['api_key']}"} if srv.get("api_key") else {}
+
+        base_addr = srv["host"].rstrip("/")
+        url = selected_image if selected_image.startswith("http") else f"{base_addr}{selected_image}"
 
         try:
             print(f"GenAI Gallery: Loading {url}")
-            response = requests.get(url)
+            response = requests.get(url, headers=headers)
             response.raise_for_status()
-            
+
             img = Image.open(io.BytesIO(response.content))
             img = img.convert("RGB")
             i = np.array(img).astype(np.float32) / 255.0
             image_tensor = torch.from_numpy(i)[None,]
-            
+
             return (image_tensor, )
 
         except Exception as e:
-            print(f"GenAI Gallery Load Error: {e}")
-            return (np.zeros((1, 1, 3), dtype=np.float32)[None,], )
+            raise Exception(f"GenAI Gallery Load Error: {e}")
 
-# A dictionary that contains all nodes you want to export with their names
+
 NODE_CLASS_MAPPINGS = {
-    "SaveToGenAI": SaveToGenAI,
-    "LoadFromGenAI": LoadFromGenAI
+    "SaveToGenAIGallery": SaveToGenAI,
+    "LoadFromGenAIGallery": LoadFromGenAI
 }
 
-# A dictionary that contains the friendly/humanly readable titles for the nodes
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "SaveToGenAI": "Save to GenAI Gallery",
-    "LoadFromGenAI": "Load from GenAI Gallery"
+    "SaveToGenAIGallery": "Save to GenAI Gallery",
+    "LoadFromGenAIGallery": "Load from GenAI Gallery"
 }

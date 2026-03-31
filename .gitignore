@@ -112,3 +112,6 @@ yarn-error.log*
 node.zip
 .vscode/
 .claude/
+
+# other
+src/genai_gallery_integration/servers.json
