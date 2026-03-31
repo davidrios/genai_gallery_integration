@@ -67,7 +67,7 @@ class SaveToGenAI:
             preview_results = []
 
             for img_data in uploaded_images:
-                image_url = f"{srv['host'].rstrip('/')}/images/{img_data['path']}"
+                image_url = f"{srv['host'].rstrip('/')}{img_data['path']}"
                 preview_results.append({
                     "filename": image_url,
                     "subfolder": "",
@@ -76,6 +76,9 @@ class SaveToGenAI:
 
             print(f"GenAI Gallery: Uploaded {len(images)} images to {url}")
             return {"ui": {"genai_previews": preview_results}}
+
+        except requests.exceptions.HTTPError as e:
+            raise Exception(f"GenAI Gallery Request Error: {e}\n{e.response.text}")
 
         except Exception as e:
             raise Exception(f"GenAI Gallery Error: {e}")

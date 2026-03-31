@@ -503,7 +503,7 @@ app.registerExtension({
             function updateGalleryWidget(node, imagesData, srv) {
                 const combo = node.widgets.find(w => w.name === "Select Image");
                 if (combo) {
-                    combo.options.values = imagesData.map(d => d.path);
+                    combo.options.values = imagesData.map(d => d.path.split('?')[0]);
                     if (combo.value && !combo.options.values.includes(combo.value)) {
                         combo.value = "";
                     }
@@ -547,7 +547,7 @@ app.registerExtension({
                                     const drawX = 10 + (col * (cellFormat + gap));
                                     const drawY = y + (row * (cellFormat + gap));
 
-                                    if (this.value.selected === item.path) {
+                                    if (this.value.selected === item.path.split('?')[0]) {
                                         ctx.lineWidth = 3;
                                         ctx.strokeStyle = "#7c6af7";
                                         ctx.strokeRect(drawX - 2, drawY - 2, cellFormat + 4, cellFormat + 4);
@@ -600,13 +600,14 @@ app.registerExtension({
                             const index = row * cols + col;
                             if (index < widget.value.items.length) {
                                 const selectedItem = widget.value.items[index];
-                                widget.value.selected = selectedItem.path;
+                                const selectedItemPath = selectedItem.path.split('?')[0]
+                                widget.value.selected = selectedItemPath;
 
                                 const targetWidget = this.widgets.find(w => w.name === "selected_image");
-                                if (targetWidget) targetWidget.value = selectedItem.path;
+                                if (targetWidget) targetWidget.value = selectedItemPath;
 
                                 const combo = this.widgets.find(w => w.name === "Select Image");
-                                if (combo) combo.value = selectedItem.path;
+                                if (combo) combo.value = selectedItemPath;
 
                                 app.graph.setDirtyCanvas(true, true);
                                 return true;
